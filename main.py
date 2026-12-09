@@ -108,7 +108,7 @@ def handle_command(text):
             )
         for r, note in zip(results, notes):
             if note:
-                send_message(f"🤖 {r['symbol']}: {note}")
+                send_message(f"🗣 {r['symbol']}: {note}")
     elif cmd == "/analyse" and len(parts) > 1:
         sym = parts[1].upper()
         if sym not in ALIASES and sym.isalpha() and len(sym) == 6:
