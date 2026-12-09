@@ -1,14 +1,29 @@
+import os
+
 import pandas as pd
 import yfinance as yf
+from dotenv import load_dotenv
 
-# Symbols use Yahoo Finance names. Change these to the ones you trade.
-SYMBOLS = ["EURUSD=X", "GBPUSD=X", "GC=F", "BTC-USD"]
+load_dotenv()
+
+# Edit SYMBOLS in your .env file, no code change needed
+SYMBOLS = [
+    s.strip()
+    for s in os.getenv("SYMBOLS", "EURUSD=X,GBPUSD=X,GC=F,BTC-USD").split(",")
+    if s.strip()
+]
 
 
 def get_data(symbol: str, interval: str = "1h", period: str = "30d") -> pd.DataFrame:
     df = yf.Ticker(symbol).history(period=period, interval=interval)
-    df = df.rename(columns=str.lower)[["open", "high", "low", "close"]]
-    return df.dropna()
+    df = df.rename(columns=str.lower)[["open", "high", "low", "close"]].dropna()
+
+    # Drop the last candle if it's still forming
+    if len(df) > 1:
+        candle_end = df.index[-1] + pd.Timedelta(interval)
+        if candle_end > pd.Timestamp.now(tz=df.index.tz):
+            df = df.iloc[:-1]
+    return df
 
 
 def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
@@ -27,9 +42,11 @@ def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
     df["macd_signal"] = macd.ewm(span=9, adjust=False).mean()
 
     true_range = pd.concat(
-        [df["high"] - df["low"],
-         (df["high"] - c.shift()).abs(),
-         (df["low"] - c.shift()).abs()],
+        [
+            df["high"] - df["low"],
+            (df["high"] - c.shift()).abs(),
+            (df["low"] - c.shift()).abs(),
+        ],
         axis=1,
     ).max(axis=1)
     df["atr"] = true_range.ewm(alpha=1 / 14, adjust=False).mean()
@@ -37,7 +54,11 @@ def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def fmt(x: float) -> str:
-    return f"{x:.5f}" if x < 10 else f"{x:.2f}"
+    if x < 10:
+        return f"{x:.5f}"  # EURUSD, GBPUSD
+    if x < 1000:
+        return f"{x:.3f}"  # JPY pairs
+    return f"{x:.2f}"  # gold, BTC
 
 
 def analyse(symbol: str, interval: str = "1h") -> dict:

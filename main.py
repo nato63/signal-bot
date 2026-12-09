@@ -3,6 +3,7 @@ from datetime import datetime
 
 import requests
 
+from ai_explainer import with_ai
 from analysis import analyse, SYMBOLS
 from notifier import send_message, TOKEN, CHAT_ID
 
@@ -35,7 +36,7 @@ def run_once():
         if bias != previous:
             last_bias[symbol] = bias
             if bias in ("BUY", "SELL"):
-                send_message(result["text"])
+                send_message(with_ai(result["text"]))  # <- AI note added
                 print(f"{symbol}: new signal {bias} sent")
             elif previous in ("BUY", "SELL"):
                 send_message(f"{symbol}: signal cleared, now WAIT")
@@ -61,7 +62,7 @@ def get_updates(offset=None, timeout=30):
 
 def reply_analysis(symbol):
     try:
-        send_message(analyse(symbol)["text"])
+        send_message(with_ai(analyse(symbol)["text"]))  # <- AI note added
     except Exception as e:
         send_message(f"{symbol}: couldn't analyse ({e})")
 
@@ -85,7 +86,10 @@ def handle_command(text):
         for s in SYMBOLS:
             reply_analysis(s)
     elif cmd == "/analyse" and len(parts) > 1:
-        reply_analysis(ALIASES.get(parts[1].upper(), parts[1]))
+        sym = parts[1].upper()
+        if sym not in ALIASES and sym.isalpha() and len(sym) == 6:
+            sym += "=X"  # so /analyse USDJPY works
+        reply_analysis(ALIASES.get(sym, sym))
     else:
         send_message("Unknown command. Send /help")
 
