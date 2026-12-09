@@ -1,0 +1,97 @@
+import pandas as pd
+import yfinance as yf
+
+# Symbols use Yahoo Finance names. Change these to the ones you trade.
+SYMBOLS = ["EURUSD=X", "GBPUSD=X", "GC=F", "BTC-USD"]
+
+
+def get_data(symbol: str, interval: str = "1h", period: str = "30d") -> pd.DataFrame:
+    df = yf.Ticker(symbol).history(period=period, interval=interval)
+    df = df.rename(columns=str.lower)[["open", "high", "low", "close"]]
+    return df.dropna()
+
+
+def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
+    c = df["close"]
+
+    df["ema20"] = c.ewm(span=20, adjust=False).mean()
+    df["ema50"] = c.ewm(span=50, adjust=False).mean()
+
+    delta = c.diff()
+    gain = delta.clip(lower=0).ewm(alpha=1 / 14, adjust=False).mean()
+    loss = (-delta.clip(upper=0)).ewm(alpha=1 / 14, adjust=False).mean()
+    df["rsi"] = 100 - 100 / (1 + gain / loss)
+
+    macd = c.ewm(span=12, adjust=False).mean() - c.ewm(span=26, adjust=False).mean()
+    df["macd"] = macd
+    df["macd_signal"] = macd.ewm(span=9, adjust=False).mean()
+
+    true_range = pd.concat(
+        [df["high"] - df["low"],
+         (df["high"] - c.shift()).abs(),
+         (df["low"] - c.shift()).abs()],
+        axis=1,
+    ).max(axis=1)
+    df["atr"] = true_range.ewm(alpha=1 / 14, adjust=False).mean()
+    return df
+
+
+def fmt(x: float) -> str:
+    return f"{x:.5f}" if x < 10 else f"{x:.2f}"
+
+
+def analyse(symbol: str, interval: str = "1h") -> dict:
+    df = add_indicators(get_data(symbol, interval)).dropna()
+    last = df.iloc[-1]
+
+    score = 0
+    reasons = []
+
+    if last.ema20 > last.ema50:
+        score += 1
+        reasons.append("EMA20 above EMA50 (uptrend)")
+    else:
+        score -= 1
+        reasons.append("EMA20 below EMA50 (downtrend)")
+
+    if last.macd > last.macd_signal:
+        score += 1
+        reasons.append("MACD bullish")
+    else:
+        score -= 1
+        reasons.append("MACD bearish")
+
+    if last.rsi > 70:
+        score -= 1
+        reasons.append(f"RSI {last.rsi:.0f}: overbought")
+    elif last.rsi < 30:
+        score += 1
+        reasons.append(f"RSI {last.rsi:.0f}: oversold")
+    else:
+        reasons.append(f"RSI {last.rsi:.0f}: neutral")
+
+    price, atr = last.close, last.atr
+    if score >= 2:
+        bias = "BUY"
+        sl, tp = price - 1.5 * atr, price + 3 * atr
+    elif score <= -2:
+        bias = "SELL"
+        sl, tp = price + 1.5 * atr, price - 3 * atr
+    else:
+        bias, sl, tp = "WAIT", None, None
+
+    text = f"{symbol} ({interval})\nBias: {bias}\nPrice: {fmt(price)}\n"
+    text += "\n".join(f"- {r}" for r in reasons)
+    if sl is not None:
+        text += f"\nSuggested stop: {fmt(sl)}\nSuggested target: {fmt(tp)}"
+
+    return {"symbol": symbol, "bias": bias, "text": text}
+
+
+if __name__ == "__main__":
+    for s in SYMBOLS:
+        try:
+            print(analyse(s)["text"])
+        except Exception as e:
+            print(f"{s}: failed ({e})")
+        print("-" * 30)
