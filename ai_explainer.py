@@ -1,5 +1,5 @@
 import os
-
+import time
 import requests
 from dotenv import load_dotenv
 
@@ -24,17 +24,31 @@ def explain(signal_text: str) -> str:
     body = {
         "system_instruction": {"parts": [{"text": SYSTEM}]},
         "contents": [{"parts": [{"text": signal_text}]}],
-        "generationConfig": {"maxOutputTokens": 300},
+        "generationConfig": {"maxOutputTokens": 1024},
     }
-    try:
-        r = requests.post(
-            url, headers={"x-goog-api-key": API_KEY}, json=body, timeout=30
-        )
-        r.raise_for_status()
-        return r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
-    except Exception as e:
-        print(f"AI explain failed: {e}")
-        return ""
+    for attempt in range(2):
+        try:
+            r = requests.post(
+                url, headers={"x-goog-api-key": API_KEY}, json=body, timeout=30
+            )
+            if r.status_code in (429, 500, 503) and attempt == 0:
+                time.sleep(2)  # busy server: wait briefly, try once more
+                continue
+            r.raise_for_status()
+
+            cand = r.json()["candidates"][0]
+            parts = cand.get("content", {}).get("parts", [])
+            # Join ALL visible text parts (skip internal "thought" parts)
+            text = "".join(
+                p["text"] for p in parts if p.get("text") and not p.get("thought")
+            ).strip()
+            if cand.get("finishReason") == "MAX_TOKENS":
+                print("AI note may be cut off (hit the token limit)")
+            return text
+        except Exception as e:
+            print(f"AI explain failed: {e}")
+            return ""
+    return ""
 
 
 def with_ai(signal_text: str) -> str:

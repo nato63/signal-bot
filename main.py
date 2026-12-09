@@ -1,13 +1,14 @@
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 import requests
 
-from ai_explainer import with_ai
+from ai_explainer import explain
 from analysis import analyse, SYMBOLS
 from notifier import send_message, TOKEN, CHAT_ID
 
-CHECK_EVERY_MINUTES = 15
+CHECK_EVERY_MINUTES = 5
 last_bias = {}  # remembers the previous signal for each symbol
 
 # Friendly names you can type in Telegram
@@ -21,22 +22,40 @@ ALIASES = {
 }
 
 
+def analyse_safe(symbol):
+    try:
+        return analyse(symbol)
+    except Exception as e:
+        return {
+            "symbol": symbol,
+            "bias": "ERROR",
+            "text": f"{symbol}: couldn't analyse ({e})",
+        }
+
+
+def send_signal(result):
+    """Send the readout immediately, then the AI note as a follow-up."""
+    send_message(result["text"])
+    if result["bias"] != "ERROR":
+        note = explain(result["text"])
+        if note:
+            send_message(f"🤖 {note}")
+
+
 def run_once():
     """Automatic check: message only when a signal appears, flips, or clears."""
     for symbol in SYMBOLS:
-        try:
-            result = analyse(symbol)
-        except Exception as e:
-            print(f"{symbol}: failed ({e})")
+        result = analyse_safe(symbol)
+        bias = result["bias"]
+        if bias == "ERROR":
+            print(result["text"])
             continue
 
-        bias = result["bias"]
         previous = last_bias.get(symbol)
-
         if bias != previous:
             last_bias[symbol] = bias
             if bias in ("BUY", "SELL"):
-                send_message(with_ai(result["text"]))  # <- AI note added
+                send_signal(result)
                 print(f"{symbol}: new signal {bias} sent")
             elif previous in ("BUY", "SELL"):
                 send_message(f"{symbol}: signal cleared, now WAIT")
@@ -60,13 +79,6 @@ def get_updates(offset=None, timeout=30):
         return []
 
 
-def reply_analysis(symbol):
-    try:
-        send_message(with_ai(analyse(symbol)["text"]))  # <- AI note added
-    except Exception as e:
-        send_message(f"{symbol}: couldn't analyse ({e})")
-
-
 def handle_command(text):
     parts = text.strip().split()
     if not parts:
@@ -83,13 +95,25 @@ def handle_command(text):
     elif cmd == "/list":
         send_message("Watching: " + ", ".join(SYMBOLS))
     elif cmd == "/signals":
-        for s in SYMBOLS:
-            reply_analysis(s)
+        send_message("Analysing, one moment...")
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(analyse_safe, SYMBOLS))
+            for r in results:  # readouts first, fast
+                send_message(r["text"])
+            notes = list(
+                pool.map(  # then AI notes, in parallel
+                    lambda r: "" if r["bias"] == "ERROR" else explain(r["text"]),
+                    results,
+                )
+            )
+        for r, note in zip(results, notes):
+            if note:
+                send_message(f"🤖 {r['symbol']}: {note}")
     elif cmd == "/analyse" and len(parts) > 1:
         sym = parts[1].upper()
         if sym not in ALIASES and sym.isalpha() and len(sym) == 6:
             sym += "=X"  # so /analyse USDJPY works
-        reply_analysis(ALIASES.get(sym, sym))
+        send_signal(analyse_safe(ALIASES.get(sym, sym)))
     else:
         send_message("Unknown command. Send /help")
 
