@@ -86,10 +86,21 @@ def get_updates(offset=None, timeout=30):
         r = requests.get(
             url, params={"offset": offset, "timeout": timeout}, timeout=timeout + 10
         )
-        return r.json().get("result", [])
-    except requests.RequestException:
+        payload = r.json()
+    except (requests.RequestException, ValueError) as e:
+        print(f"Telegram getUpdates failed: {e}")
         time.sleep(5)
         return []
+    if not isinstance(payload, dict):
+        print("Telegram getUpdates returned an invalid response")
+        time.sleep(5)
+        return []
+    if not r.ok or not payload.get("ok"):
+        detail = payload.get("description", f"HTTP {r.status_code}")
+        print(f"Telegram getUpdates failed: {detail}")
+        time.sleep(5)
+        return []
+    return payload.get("result", [])
 
 
 def handle_command(text):
