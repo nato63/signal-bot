@@ -12,6 +12,9 @@ SYMBOLS = [
     for s in os.getenv("SYMBOLS", "EURUSD=X,GBPUSD=X,GC=F,BTC-USD").split(",")
     if s.strip()
 ]
+SIGNAL_SCORE_THRESHOLD = int(os.getenv("SIGNAL_SCORE_THRESHOLD", "2"))
+if not 1 <= SIGNAL_SCORE_THRESHOLD <= 3:
+    raise ValueError("SIGNAL_SCORE_THRESHOLD must be between 1 and 3")
 
 
 def get_data(symbol: str, interval: str = "1h", period: str = "30d") -> pd.DataFrame:
@@ -92,10 +95,10 @@ def analyse(symbol: str, interval: str = "1h") -> dict:
         reasons.append(f"RSI {last.rsi:.0f}: neutral")
 
     price, atr = last.close, last.atr
-    if score >= 2:
+    if score >= SIGNAL_SCORE_THRESHOLD:
         bias = "BUY"
         sl, tp = price - 1.5 * atr, price + 3 * atr
-    elif score <= -2:
+    elif score <= -SIGNAL_SCORE_THRESHOLD:
         bias = "SELL"
         sl, tp = price + 1.5 * atr, price - 3 * atr
     else:
@@ -106,7 +109,14 @@ def analyse(symbol: str, interval: str = "1h") -> dict:
     if sl is not None:
         text += f"\nSuggested stop: {fmt(sl)}\nSuggested target: {fmt(tp)}"
 
-    return {"symbol": symbol, "bias": bias, "text": text}
+    return {
+        "symbol": symbol,
+        "bias": bias,
+        "price": float(price),
+        "stop": float(sl) if sl is not None else None,
+        "target": float(tp) if tp is not None else None,
+        "text": text,
+    }
 
 
 if __name__ == "__main__":
